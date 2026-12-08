@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#0b0b0b">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>MDH Live</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<img id="wm" class="wm" src="logo.png" alt="Malawi Darts Hub">
+
+<!-- HOME -->
+<section id="home" class="screen active">
+  <img src="logo.png" class="hero" alt="Malawi Darts Hub">
+  <h1>MDH Live</h1>
+  <p class="sub">Stream darts with your phone. Add more phones as cameras or scorers.</p>
+  <label class="fld">Your name on this phone
+    <input id="devName" placeholder="e.g. V – Studio" maxlength="30">
+  </label>
+  <button class="big gold" id="btnStudio">🎥 Studio — go live</button>
+  <div class="or">or join a Studio</div>
+  <label class="fld">Room code
+    <input id="joinCode" placeholder="6-letter code" maxlength="6" autocapitalize="characters" style="text-transform:uppercase;letter-spacing:4px;font-weight:800">
+  </label>
+  <div class="row2">
+    <button class="big" id="btnCamera">📷 Camera</button>
+    <button class="big" id="btnScorer">🎯 Scorer</button>
+  </div>
+  <button class="link" id="btnInstall" hidden>⬇ Install app on this phone</button>
+  <p class="tiny" id="ver">Malawi Darts Hub · property of MDH</p>
+</section>
+
+<!-- STUDIO -->
+<section id="studio" class="screen">
+  <div class="stage"><canvas id="cv" width="1280" height="720"></canvas>
+    <div id="liveBadge" class="badge" hidden>● LIVE <span id="liveTime">00:00</span></div>
+    <div id="recBadge" class="badge rec" hidden>● REC</div>
+  </div>
+  <div id="sources" class="chips"></div>
+  <div class="toolbar">
+    <button id="btnLive" class="gold">Go Live</button>
+    <button id="btnRec">Record</button>
+    <button id="btnScorePanel">Score</button>
+    <button id="btnInvite">Invite</button>
+    <button id="btnDevices">Phones <span id="devCount">0</span></button>
+    <button id="btnSettings">⚙</button>
+  </div>
+  <div id="studioMsg" class="msg"></div>
+  <div id="studioScorer" class="panel" hidden></div>
+</section>
+
+<!-- CAMERA -->
+<section id="camera" class="screen">
+  <video id="camVid" autoplay playsinline muted></video>
+  <div class="camBar">
+    <span id="camStatus">Connecting…</span>
+    <button id="camFlip">🔄 Flip</button>
+    <button id="camLeave">✕</button>
+  </div>
+</section>
+
+<!-- SCORER -->
+<section id="scorer" class="screen">
+  <div class="scorerTop"><span id="scStatus">Connecting…</span><button id="scLeave">✕</button></div>
+  <div id="scorerPanel"></div>
+</section>
+
+<!-- DIALOGS -->
+<dialog id="dlg"><form method="dialog" id="dlgBody"></form></dialog>
+
+<script src="config.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="scoring.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
