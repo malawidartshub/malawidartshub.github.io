@@ -119,7 +119,7 @@
     const cv = $("#cv"), ctx = cv.getContext("2d");
     const settings = Object.assign({ orient: "landscape", quality: "720", overlay: true, whip: "", whipLabel: "", whipToken: "" }, LS.get("mdh_studio_settings", {}));
     let code = LS.get("mdh_room_code") || newCode();
-    let state = LS.get("mdh_match_state") || MDHScore.newMatch();
+    let state = MDHScore.norm(LS.get("mdh_match_state") || MDHScore.newMatch());
     const sources = new Map(); // id -> {video, label, stream}
     const presence = new Map(); // deviceId -> {role, name, device, since}
     const calls = new Map();    // deviceId -> PeerJS media call
@@ -129,7 +129,8 @@
     // local camera (in the Android app the camera belongs to the native encoder)
     let micTrack = null;
     if (NATIVE) {
-      document.body.classList.add("native-studio");
+      document.body.classList.add("native-studio"); document.documentElement.classList.add("native-studio");
+      window.MDHNativeStudio = e => { if (e.studio === "error") alert(e.message); };
       if (!MDHNative.startStudio(settings.orient !== "portrait", +settings.quality || 720)) alert("Could not open the camera. Allow Camera and Microphone for MDH Live in your phone settings.");
       mainId = null;
       addEventListener("pagehide", () => { try { MDHNative.stopStudio(); } catch {} });
@@ -197,14 +198,14 @@
     }
     function rr(x, y, w, h, r) { ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x, y, w, h, r) : ctx.rect(x, y, w, h); }
     function drawScore(W, H, u) {
-      const s = state, portrait = W < H;
+      const s = MDHScore.norm(state), portrait = W < H;
       const bw = portrait ? W - 2 * u * 2 : Math.min(W * 0.52, 720);
       const rowH = 5.6 * u, headH = 3 * u, x = 2 * u, bh = headH + rowH * 2;
       const y = H - bh - 2 * u;
       // header
       ctx.fillStyle = "#e4b021"; rr(x, y, bw, headH, [u, u, 0, 0]); ctx.fill();
       ctx.fillStyle = "#111"; ctx.font = `800 ${1.6 * u}px system-ui,Arial`; ctx.textBaseline = "middle";
-      const right = `${s.game} · BO${s.bestOf} · LEG ${s.leg}`;
+      const right = `${s.game} · ${s.format === "firstto" ? "FT" : "BO"}${s.target}${s.mode === "pairs" ? " · PAIRS" : ""} · LEG ${s.leg}`;
       ctx.textAlign = "right"; ctx.fillText(right, x + bw - u, y + headH / 2); const rw = ctx.measureText(right).width; ctx.textAlign = "left";
       ctx.fillText(fit(s.title || "MALAWI DARTS HUB LIVE", bw - 3 * u - rw), x + u, y + headH / 2);
       // rows
@@ -222,10 +223,13 @@
           ctx.fillStyle = "#111"; ctx.fillText(tag, nx + 0.6 * u, ry + rowH * 0.38); nx += tw + 0.8 * u;
           ctx.font = `800 ${2.2 * u}px system-ui,Arial`; ctx.fillStyle = "#fff";
         }
-        ctx.fillText(fit(p.name, nameW - (nx - x - 1.6 * u)), nx, ry + rowH * 0.38);
+        const mi = MDHScore.currentMember(s, i);
+        const nameTxt = on && mi >= 0 ? `${p.members[mi]}  (${p.name})` : p.name;
+        ctx.fillText(fit(nameTxt, nameW - (nx - x - 1.6 * u)), nx, ry + rowH * 0.38);
         ctx.font = `600 ${1.35 * u}px system-ui,Arial`; ctx.fillStyle = "#aaa";
-        const co = on && p.remaining <= 170 ? MDHScore.checkout(p.remaining) : "";
-        ctx.fillText(fit(`Avg ${MDHScore.avg(p)}${p.last !== null ? "  ·  Last " + p.last : ""}${co ? "  ·  " + co : ""}`, nameW), x + 1.6 * u, ry + rowH * 0.75);
+        const co = on ? MDHScore.hint(s, p) : "";
+        const pairTxt = p.members?.length && !on ? p.members.join(" & ") + "  ·  " : "";
+        ctx.fillText(fit(`${pairTxt}Avg ${MDHScore.avg(p)}${p.last !== null ? "  ·  Last " + p.last : ""}${co ? "  ·  " + co : ""}`, nameW), x + 1.6 * u, ry + rowH * 0.75);
         // legs
         ctx.fillStyle = "#ce1126"; ctx.fillRect(x + bw - remW - legsW, ry, legsW, rowH);
         ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.font = `900 ${2.8 * u}px system-ui,Arial`;
@@ -250,7 +254,7 @@
     function drawNativeOverlay() {
       const W = cv.width, H = cv.height, u = Math.min(W, H) / 54;
       const s = state, flashOn = s.flash && Date.now() - s.flash.at < 3500;
-      const key = JSON.stringify([s.players, s.thrower, s.leg, s.title, s.winner, s.game, s.bestOf, flashOn ? s.flash.text : "", settings.overlay, W, H, logo.complete]);
+      const key = JSON.stringify([s.players, s.thrower, s.leg, s.turn, s.title, s.winner, s.game, s.target, s.format, s.mode, s.doubleOut, flashOn ? s.flash.text : "", settings.overlay, W, H, logo.complete]);
       if (key === lastOverlayKey) return;
       lastOverlayKey = key;
       ctx.clearRect(0, 0, W, H);
@@ -388,8 +392,8 @@
 
     // ---------- Android app: go live directly to platforms (no Restream needed) ----------
     const PLATS = {
-      facebook: { label: "Facebook", icon: "📘", server: "rtmps://live-api-s.facebook.com:443/rtmp/", open: "https://www.facebook.com/live/producer", hint: "Live Producer → pick your Page → Streaming software → copy the Stream key." },
-      youtube: { label: "YouTube", icon: "▶️", server: "rtmp://a.rtmp.youtube.com/live2", open: "https://studio.youtube.com/channel/UC/livestreaming", hint: "YouTube Studio → Go live → Stream → copy the Stream key." },
+      facebook: { label: "Facebook", icon: "📘", server: "rtmps://live-api-s.facebook.com:443/rtmp/", open: "https://www.facebook.com/live/producer", hint: "Facebook's phone app can't show a stream key. This opens Live Producer in Chrome: tap Chrome's ⋮ menu → tick <b>Desktop site</b> → choose your Page → <b>Streaming software</b> → copy the <b>Stream key</b>, then come back here and paste it." },
+      youtube: { label: "YouTube", icon: "▶️", server: "rtmp://a.rtmp.youtube.com/live2", open: "https://studio.youtube.com/channel/UC/livestreaming", hint: "Opens YouTube Studio in Chrome (tick <b>Desktop site</b> in Chrome's ⋮ menu) → Go live → Stream → copy the <b>Stream key</b>. First time, YouTube can take up to 24 h to allow live streaming." },
       tiktok: { label: "TikTok", icon: "🎵", server: "", open: "https://livecenter.tiktok.com/producer", hint: "TikTok LIVE Producer → copy Server URL and Stream key (only for accounts TikTok allows)." },
       instagram: { label: "Instagram", icon: "📸", server: "", open: "https://www.instagram.com/", hint: "Instagram on a computer → Create → Live video → copy Stream URL and Stream key." },
       twitch: { label: "Twitch", icon: "🟣", server: "rtmp://live.twitch.tv/app", open: "https://dashboard.twitch.tv/settings/stream", hint: "Twitch Creator Dashboard → Settings → Stream → copy Primary Stream key." },

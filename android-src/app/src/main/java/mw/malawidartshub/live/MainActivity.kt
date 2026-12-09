@@ -56,6 +56,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
   private var landscape = true
   private var destinations: List<Pair<String, String>> = emptyList() // name, url
   private var pendingWebPermission: PermissionRequest? = null
+  private var pendingStudio: Pair<Boolean, Int>? = null
 
   private val checkers = Array<ConnectChecker>(MAX_DEST) { i ->
     object : ConnectChecker {
@@ -106,8 +107,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
       override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean {
         val u = req.url
         if (u.host == "malawidartshub.github.io") return false
-        // Restream, Facebook, YouTube, TikTok … open in the phone's browser / their apps
-        try { startActivity(Intent(Intent.ACTION_VIEW, u)) } catch (_: Exception) {}
+        // Restream, Facebook, YouTube, TikTok … open in the phone's browser
+        openInBrowser(u)
         return true
       }
     }
@@ -137,10 +138,21 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     super.onRequestPermissionsResult(code, perms, results)
     pendingWebPermission?.let { if (hasPerms()) it.grant(it.resources) else it.deny() }
     pendingWebPermission = null
+    pendingStudio?.let { (l, q) ->
+      pendingStudio = null
+      if (hasPerms()) { val ok = setupStudio(l, q); studioEvent(if (ok) "ready" else "error", if (ok) "" else "Camera could not start") }
+      else studioEvent("error", "Camera and microphone permission are needed for the Studio")
+    }
   }
 
   // ---------- native studio camera ----------
+  private fun studioEvent(state: String, msg: String) {
+    val js = JSONObject().put("studio", state).put("message", msg).toString()
+    runOnUiThread { web.evaluateJavascript("window.MDHNativeStudio && window.MDHNativeStudio($js)", null) }
+  }
+
   private fun setupStudio(isLandscape: Boolean, quality: Int): Boolean {
+    if (!hasPerms()) { pendingStudio = isLandscape to quality; askPerms(); return true }
     releaseStream()
     landscape = isLandscape
     requestedOrientation = if (isLandscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -154,7 +166,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
       s.prepareVideo(w, h, bitrate, 30, 2, if (isLandscape) 0 else 90) &&
         s.prepareAudio(44100, true, 128_000, echoCanceler = true, noiseSuppressor = true)
     } catch (e: Exception) { false }
-    if (!ok) { s.release(); return false }
+    if (!ok) { try { s.release() } catch (_: Exception) {}; return false }
     for (i in 0 until MAX_DEST) s.getStreamClient(MultiType.RTMP, i).setReTries(10)
     val ov = ImageFilterRender()
     s.getGlInterface().addFilter(ov)
@@ -215,6 +227,18 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     stream?.let { if (it.isOnPreview && !it.isStreaming) it.stopPreview() }
   }
 
+  /** Open in Chrome (not the Facebook/YouTube app) so pages like Live Producer show the stream key. */
+  private fun openInBrowser(u: Uri) {
+    val chrome = Intent(Intent.ACTION_VIEW, u).setPackage("com.android.chrome")
+    try { startActivity(chrome); return } catch (_: Exception) {}
+    try {
+      val generic = Intent(Intent.ACTION_VIEW, Uri.parse("https://"))
+      val browser = packageManager.resolveActivity(generic, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
+      if (browser != null && browser != "android") { startActivity(Intent(Intent.ACTION_VIEW, u).setPackage(browser)); return }
+    } catch (_: Exception) {}
+    try { startActivity(Intent(Intent.ACTION_VIEW, u)) } catch (_: Exception) {}
+  }
+
   override fun onBackPressed() {
     if (web.canGoBack()) web.goBack() else super.onBackPressed()
   }
@@ -269,8 +293,6 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     @JavascriptInterface fun endLive() = runOnUiThread { stopAll() }
 
-    @JavascriptInterface fun openExternal(url: String) = runOnUiThread {
-      try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Exception) {}
-    }
+    @JavascriptInterface fun openExternal(url: String) = runOnUiThread { openInBrowser(Uri.parse(url)) }
   }
 }
