@@ -18,7 +18,10 @@ jobs:
         with:
           java-version: "17"
           distribution: temurin
-      - uses: android-actions/setup-android@v3
+      - name: Android SDK licences
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
       - name: Signing key (optional secret)
         env:
           KS: ${{ secrets.MDH_KEYSTORE_B64 }}
