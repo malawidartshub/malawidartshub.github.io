@@ -1,5 +1,5 @@
-# MDH Live
+# Malawi Darts Hub apps
 
-Malawi Darts Hub live-streaming app. Open https://malawidartshub.github.io on a phone and install it.
+- MDH Live: https://malawidartshub.github.io/live/ (owner panel: /live/admin.html)
 
-Owner panel: https://malawidartshub.github.io/admin.html
+Each app lives in its own folder (or its own repository at malawidartshub.github.io/<repo>).
