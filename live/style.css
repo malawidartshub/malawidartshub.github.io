@@ -71,3 +71,11 @@ dialog .btns{display:flex;gap:8px;justify-content:flex-end;margin-top:14px}
 .plats{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}
 .plat{display:flex;flex-direction:column;gap:4px}.plat button{width:100%;padding:12px 6px;font-weight:700}
 .tog{font-size:12px;color:var(--mut);display:flex;gap:4px;align-items:center}.tog input{width:auto;margin:0}
+
+/* Android app studio: native camera preview shows through */
+html.native body.native-studio, html.native body.native-studio #studio{background:transparent}
+html.native body.native-studio .stage{background:transparent;height:46vh;border:1px dashed #e4b02155}
+html.native body.native-studio #cv{display:none}
+html.native body.native-studio .toolbar, html.native body.native-studio .panel, html.native body.native-studio .chips{background:#0b0b0bdd;border-radius:12px}
+html.native body.native-studio .msg{background:#0b0b0bcc;padding:4px 8px;border-radius:8px;color:#ddd}
+html.native .apk{display:none!important}

@@ -1,0 +1,7 @@
+<resources>
+  <style name="MDHTheme" parent="@android:style/Theme.Material.NoActionBar">
+    <item name="android:windowBackground">#0b0b0b</item>
+    <item name="android:statusBarColor">#0b0b0b</item>
+    <item name="android:navigationBarColor">#0b0b0b</item>
+  </style>
+</resources>

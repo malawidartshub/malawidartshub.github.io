@@ -8,6 +8,10 @@
     set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
   };
   const PEER_PREFIX = "mdhlive-";
+  // Running inside the MDH Live Android app (native camera + direct RTMP to platforms)
+  const NATIVE = !!window.MDHNative;
+  if (NATIVE) document.documentElement.classList.add("native");
+  const openExt = url => (NATIVE ? MDHNative.openExternal(url) : window.open(url, "_blank"));
   const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   const newCode = () => Array.from({ length: 6 }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join("");
 
@@ -122,10 +126,18 @@
     let mainId = "local", pipId = null;
     const msg = t => ($("#studioMsg").textContent = t);
 
-    // local camera
-    const local = await getCam("environment", true);
-    const micTrack = local.getAudioTracks()[0] || null;
-    addSource("local", new MediaStream(local.getVideoTracks()), "This phone");
+    // local camera (in the Android app the camera belongs to the native encoder)
+    let micTrack = null;
+    if (NATIVE) {
+      document.body.classList.add("native-studio");
+      if (!MDHNative.startStudio(settings.orient !== "portrait", +settings.quality || 720)) alert("Could not open the camera. Allow Camera and Microphone for MDH Live in your phone settings.");
+      mainId = null;
+      addEventListener("pagehide", () => { try { MDHNative.stopStudio(); } catch {} });
+    } else {
+      const local = await getCam("environment", true);
+      micTrack = local.getAudioTracks()[0] || null;
+      addSource("local", new MediaStream(local.getVideoTracks()), "This phone");
+    }
 
     function addSource(id, stream, label) {
       let src = sources.get(id);
@@ -140,7 +152,7 @@
     function removeSource(id) {
       const s = sources.get(id); if (!s || id === "local") return;
       s.video.srcObject = null; sources.delete(id);
-      if (mainId === id) mainId = "local";
+      if (mainId === id) mainId = NATIVE ? null : "local";
       if (pipId === id) pipId = null;
       renderChips();
     }
@@ -234,7 +246,23 @@
       }
     }
     function fit(t, w) { t = String(t); if (ctx.measureText(t).width <= w) return t; while (t.length > 1 && ctx.measureText(t + "…").width > w) t = t.slice(0, -1); return t + "…"; }
+    let lastOverlayKey = "";
+    function drawNativeOverlay() {
+      const W = cv.width, H = cv.height, u = Math.min(W, H) / 54;
+      const s = state, flashOn = s.flash && Date.now() - s.flash.at < 3500;
+      const key = JSON.stringify([s.players, s.thrower, s.leg, s.title, s.winner, s.game, s.bestOf, flashOn ? s.flash.text : "", settings.overlay, W, H, logo.complete]);
+      if (key === lastOverlayKey) return;
+      lastOverlayKey = key;
+      ctx.clearRect(0, 0, W, H);
+      if (settings.overlay) drawScore(W, H, u);
+      if (logo.complete && logo.naturalWidth) {
+        const lh = (W < H ? 0.13 : 0.22) * H, lw = lh * logo.naturalWidth / logo.naturalHeight;
+        ctx.drawImage(logo, W - lw - 1.5 * u, 1.5 * u, lw, lh);
+      }
+      try { MDHNative.setOverlay(cv.toDataURL("image/png")); } catch (e) { console.warn(e); }
+    }
     function draw() {
+      if (NATIVE) return drawNativeOverlay();
       const W = cv.width, H = cv.height, u = Math.min(W, H) / 54;
       ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H);
       const m = sources.get(mainId);
@@ -297,7 +325,7 @@
     }
     function openRoom() {
       peer = new Peer(PEER_PREFIX + code, peerOpts(ice));
-      peer.on("open", () => { currentRoom = code; LS.set("mdh_room_code", code); openRealtime(); msg(`${platStatus()} · Room ${code} (Invite adds phones — optional).`); ping("room_open", { code }); });
+      peer.on("open", () => { currentRoom = code; LS.set("mdh_room_code", code); openRealtime(); msg(`${NATIVE ? nativeStatus() : platStatus()} · Room ${code} (Invite adds phones — optional).`); ping("room_open", { code }); });
       peer.on("error", e => {
         if (e.type === "unavailable-id") { code = newCode(); peer.destroy(); openRoom(); return; }
         if (e.type !== "peer-unavailable") msg("Camera link: " + e.type);
@@ -356,7 +384,83 @@
     const RESTREAM_CHANNELS = "https://app.restream.io/channels";
     const RESTREAM_HOME = "https://app.restream.io/";
     const platStatus = () => settings.whip ? (settings.whipLabel || "Restream") + " ready — Go Live sends to every channel switched on there." : "Not connected yet — tap ⚙ → Connect accounts.";
-    $("#btnSettings").onclick = () => openSettings();
+    $("#btnSettings").onclick = () => (NATIVE ? openNativeSettings() : openSettings());
+
+    // ---------- Android app: go live directly to platforms (no Restream needed) ----------
+    const PLATS = {
+      facebook: { label: "Facebook", icon: "📘", server: "rtmps://live-api-s.facebook.com:443/rtmp/", open: "https://www.facebook.com/live/producer", hint: "Live Producer → pick your Page → Streaming software → copy the Stream key." },
+      youtube: { label: "YouTube", icon: "▶️", server: "rtmp://a.rtmp.youtube.com/live2", open: "https://studio.youtube.com/channel/UC/livestreaming", hint: "YouTube Studio → Go live → Stream → copy the Stream key." },
+      tiktok: { label: "TikTok", icon: "🎵", server: "", open: "https://livecenter.tiktok.com/producer", hint: "TikTok LIVE Producer → copy Server URL and Stream key (only for accounts TikTok allows)." },
+      instagram: { label: "Instagram", icon: "📸", server: "", open: "https://www.instagram.com/", hint: "Instagram on a computer → Create → Live video → copy Stream URL and Stream key." },
+      twitch: { label: "Twitch", icon: "🟣", server: "rtmp://live.twitch.tv/app", open: "https://dashboard.twitch.tv/settings/stream", hint: "Twitch Creator Dashboard → Settings → Stream → copy Primary Stream key." },
+      kick: { label: "Kick", icon: "🟢", server: "", open: "https://kick.com/dashboard/settings/stream", hint: "Kick dashboard → Settings → Stream URL & Key." },
+      restream: { label: "Restream", icon: "🔁", server: "rtmp://live.restream.io/live", open: "https://app.restream.io/", hint: "Restream → stream setup → RTMP tab → copy Stream key." },
+      custom: { label: "Other (RTMP)", icon: "📡", server: "", open: "", hint: "Any platform that gives an RTMP / RTMPS server and key." }
+    };
+    const plats = Object.assign({}, LS.get("mdh_platforms", {}));
+    const platOn = () => Object.entries(plats).filter(([k, v]) => PLATS[k] && v?.on && v.key && (v.server || PLATS[k].server));
+    const targetUrl = (k, v) => { const sv = (v.server || PLATS[k].server).trim(); return sv.endsWith("/") ? sv + v.key : sv + "/" + v.key; };
+    function openNativeSettings() {
+      const body = dialog(`<h3>Studio settings</h3>
+        <b>Go live directly to</b> <span class="note">(switch on one or several)</span>
+        <div class="plats">${Object.entries(PLATS).map(([k, P]) => { const v = plats[k]; return `<div class="plat"><button type="button" data-plat="${k}" class="${v?.key ? "gold" : ""}">${P.icon} ${P.label} ${v?.key ? "✓" : "＋"}</button>${v?.key ? `<label class="tog"><input type="checkbox" data-pon="${k}" ${v.on ? "checked" : ""}> live here</label>` : ""}</div>`; }).join("")}</div>
+        <p class="note">Each extra platform sends another copy of the video — 2 platforms ≈ 2–3 GB per hour of data. Needs a strong signal.</p>
+        <div class="row2"><label class="fld">Layout<select name="orient"><option value="landscape" ${settings.orient !== "portrait" ? "selected" : ""}>Landscape (YouTube/FB)</option><option value="portrait" ${settings.orient === "portrait" ? "selected" : ""}>Portrait (TikTok/IG)</option></select></label>
+        <label class="fld">Quality<select name="quality"><option value="720" ${settings.quality !== "480" ? "selected" : ""}>720p</option><option value="480" ${settings.quality === "480" ? "selected" : ""}>480p (weak data)</option></select></label></div>
+        <label class="fld"><input type="checkbox" name="overlay" ${settings.overlay ? "checked" : ""} style="width:auto"> Show scoreboard on stream</label>
+        <p class="note">The Malawi Darts Hub logo is always on the stream.</p>
+        <div class="btns"><button value="cancel">Close</button><button value="save" class="gold">Save</button></div>`, (rv, f) => {
+        if (rv?.startsWith?.("plat:")) return platformDialog(rv.slice(5));
+        if (rv !== "save") return;
+        const relayout = f.orient !== settings.orient || f.quality !== settings.quality;
+        Object.assign(settings, { orient: f.orient, quality: f.quality, overlay: !!f.overlay });
+        LS.set("mdh_studio_settings", settings); lastOverlayKey = "";
+        if (relayout) {
+          if (isLive) msg("Layout changes apply after you end the live.");
+          else { sizeCanvas(); MDHNative.startStudio(settings.orient !== "portrait", +settings.quality || 720); }
+        }
+        msg(nativeStatus());
+      });
+      body.querySelectorAll("[data-plat]").forEach(b => b.onclick = () => $("#dlg").close("plat:" + b.dataset.plat));
+      body.querySelectorAll("[data-pon]").forEach(c => c.onchange = () => { plats[c.dataset.pon].on = c.checked; LS.set("mdh_platforms", plats); });
+    }
+    function platformDialog(k) {
+      const P = PLATS[k], v = plats[k] || {};
+      const body = dialog(`<h3>${P.icon} ${P.label}</h3>
+        <p class="note">${P.hint}</p>
+        ${P.open ? `<button type="button" class="gold big" id="openP">1 · Open ${P.label} (log in to the account you want)</button>` : ""}
+        <label class="fld">Server URL<input name="server" value="${esc(v.server || P.server)}" placeholder="rtmp://… or rtmps://…"></label>
+        <label class="fld">${P.open ? "2 · " : ""}Stream key<div style="display:flex;gap:6px"><input name="key" type="password" value="${esc(v.key || "")}" placeholder="paste stream key"><button type="button" id="pasteK" style="margin-top:6px">Paste</button></div></label>
+        <div class="btns">${v.key ? '<button value="remove" class="red">Remove</button>' : ""}<button value="cancel">Back</button><button value="save" class="gold">Save</button></div>`, (rv, f) => {
+        if (rv === "remove") delete plats[k];
+        else if (rv === "save" && f.key.trim()) plats[k] = { on: true, server: f.server.trim(), key: f.key.trim() };
+        LS.set("mdh_platforms", plats); msg(nativeStatus()); openNativeSettings();
+      });
+      body.querySelector("#openP")?.addEventListener("click", () => openExt(P.open));
+      body.querySelector("#pasteK").onclick = async () => { try { body.querySelector("[name=key]").value = (await navigator.clipboard.readText()).trim(); } catch { alert("Long-press the box and choose Paste."); } };
+    }
+    const nativeStatus = () => { const on = platOn().map(([k]) => PLATS[k].label); return on.length ? "Go Live sends to: " + on.join(" + ") : "No platform switched on — tap ⚙."; };
+    const destState = {};
+    window.MDHNativeEvent = e => {
+      destState[e.index] = e;
+      const all = Object.values(destState);
+      const live = all.filter(d => d.state === "live").map(d => d.name);
+      const bad = all.filter(d => d.state === "failed").map(d => `${d.name} (${d.message || "failed"})`);
+      const pend = all.filter(d => d.state === "connecting" || d.state === "retrying").map(d => d.name);
+      if (live.length) { onLive(); }
+      msg((live.length ? "LIVE on " + live.join(" + ") : "") + (pend.length ? (live.length ? " · " : "") + "connecting " + pend.join(", ") : "") + (bad.length ? " · ✗ " + bad.join(", ") : ""));
+      if (!live.length && !pend.length && isLive) stopLive();
+      if (!live.length && !pend.length && wantLive && bad.length) { wantLive = false; $("#btnLive").textContent = "Go Live"; $("#btnLive").className = "gold"; }
+    };
+    function nativeGoLive() {
+      const dests = platOn().map(([k, v]) => ({ name: PLATS[k].label, url: targetUrl(k, v) }));
+      if (!dests.length) { openNativeSettings(); msg("Switch on at least one platform first."); return; }
+      for (const k in destState) delete destState[k];
+      wantLive = true; $("#btnLive").textContent = "Connecting…";
+      if (!MDHNative.goLive(JSON.stringify(dests))) { wantLive = false; $("#btnLive").textContent = "Go Live"; msg("Could not start — check the stream keys."); }
+      else ping("go_live", { direct: dests.map(d => d.name) });
+    }
+
     function openSettings() {
       const body = dialog(`<h3>Studio settings</h3>
         <b>Connect your accounts</b>
@@ -398,6 +502,7 @@
     let pc = null, whipResource = null, liveStart = 0, liveTimer = null, wantLive = false;
     $("#btnLive").onclick = () => (isLive || wantLive ? stopLive() : goLive().catch(e => { msg("Go live failed: " + e.message); stopLive(); }));
     async function goLive() {
+      if (NATIVE) return nativeGoLive();
       if (!settings.whip) { openSettings(); msg("Connect your YouTube / Facebook / TikTok first (step 1–3)."); return; }
       wantLive = true; $("#btnLive").textContent = "Connecting…";
       const url = settings.whip;
@@ -445,6 +550,7 @@
       liveTimer = setInterval(() => { const s = Math.floor((Date.now() - liveStart) / 1000); $("#liveTime").textContent = `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`; }, 1000);
     }
     function stopLive() {
+      if (NATIVE) { try { MDHNative.endLive(); } catch {} }
       wantLive = false;
       if (whipResource) fetch(whipResource, { method: "DELETE", headers: settings.whipToken ? { Authorization: "Bearer " + settings.whipToken } : {} }).catch(() => {});
       whipResource = null;
@@ -456,7 +562,8 @@
 
     // ---------- record ----------
     let recorder = null, chunks = [];
-    $("#btnRec").onclick = () => {
+    if (NATIVE) { $("#btnRec").textContent = "🔄 Flip"; $("#btnRec").onclick = () => MDHNative.flipCamera(); }
+    else $("#btnRec").onclick = () => {
       if (recorder) { recorder.stop(); return; }
       const type = ["video/mp4;codecs=avc1,mp4a", "video/mp4", "video/webm;codecs=vp9,opus", "video/webm"].find(t => window.MediaRecorder?.isTypeSupported?.(t));
       recorder = new MediaRecorder(outStream(), type ? { mimeType: type, videoBitsPerSecond: 3000000 } : undefined);
