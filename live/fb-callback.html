@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MDH Live · Facebook</title>
+<style>
+  body{margin:0;min-height:100vh;background:#0b0b0b;color:#f2f2f2;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;text-align:center}
+  img{width:150px} a.btn{display:block;margin-top:18px;background:#e4b021;color:#111;font-weight:800;padding:16px 22px;border-radius:14px;text-decoration:none;font-size:18px}
+  p{color:#aaa}
+</style></head>
+<body>
+<img src="logo.png" alt="Malawi Darts Hub">
+<h2 id="h">Connecting Facebook…</h2>
+<p id="p"></p>
+<a class="btn" id="back" href="./" hidden>Return to MDH Live</a>
+<script>
+  // Facebook sends the login token here in the #fragment (it never reaches any server).
+  const h = new URLSearchParams(location.hash.slice(1)), q = new URLSearchParams(location.search);
+  const token = h.get("access_token"), exp = h.get("expires_in") || "3600", state = h.get("state") || q.get("state") || "";
+  const back = document.getElementById("back");
+  history.replaceState(null, "", location.pathname);
+  if (!token) {
+    document.getElementById("h").textContent = "Facebook was not connected";
+    document.getElementById("p").textContent = q.get("error_description") || h.get("error_description") || "Login was cancelled. Go back to MDH Live and try again.";
+    back.hidden = false;
+  } else {
+    const params = "fbtoken=" + encodeURIComponent(token) + "&fbexp=" + encodeURIComponent(exp);
+    if (state === "android") {
+      // Hand the token back to the MDH Live Android app
+      back.href = "intent://malawidartshub.github.io/live/?app=android&" + params + "#Intent;scheme=https;package=mw.malawidartshub.live;end";
+      document.getElementById("h").textContent = "Facebook connected ✓";
+      document.getElementById("p").textContent = "Tap the button to go back to MDH Live and pick your Page.";
+      back.hidden = false;
+      setTimeout(() => { location.href = back.href; }, 300);
+    } else {
+      location.replace("./?" + params);
+    }
+  }
+</script>
+</body></html>

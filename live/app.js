@@ -12,6 +12,41 @@
   const NATIVE = !!window.MDHNative;
   if (NATIVE) document.documentElement.classList.add("native");
   const openExt = url => (NATIVE ? MDHNative.openExternal(url) : window.open(url, "_blank"));
+
+  // ---------- Facebook login (token comes back from fb-callback.html) ----------
+  const FB = {
+    graph: "https://graph.facebook.com/" + (CFG.fbGraph || "v26.0"),
+    enabled: !!CFG.fbAppId,
+    loginUrl() {
+      const redirect = location.origin + location.pathname.replace(/[^/]*$/, "") + "fb-callback.html";
+      const q = new URLSearchParams({ client_id: CFG.fbAppId, redirect_uri: redirect, response_type: "token", state: NATIVE ? "android" : "web" });
+      if (CFG.fbConfigId) q.set("config_id", CFG.fbConfigId);
+      else q.set("scope", "pages_show_list,pages_read_engagement,pages_manage_posts,publish_video");
+      return "https://www.facebook.com/" + (CFG.fbGraph || "v26.0") + "/dialog/oauth?" + q;
+    },
+    user() { const u = LS.get("mdh_fb_user"); return u && u.exp > Date.now() + 60000 ? u : null; },
+    async call(path, params = {}, method = "GET") {
+      const q = new URLSearchParams(params);
+      const r = await fetch(`${this.graph}/${path}${method === "GET" ? "?" + q : ""}`, method === "GET" ? {} : { method, body: q });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || j.error) throw new Error(j.error?.message || "Facebook error " + r.status);
+      return j;
+    },
+    async pages() {
+      const u = this.user(); if (!u) throw new Error("Facebook login expired — connect again.");
+      const j = await this.call("me/accounts", { fields: "id,name,access_token", limit: 100, access_token: u.token });
+      return j.data || [];
+    }
+  };
+  {
+    const qp = new URLSearchParams(location.search);
+    if (qp.get("fbtoken")) {
+      LS.set("mdh_fb_user", { token: qp.get("fbtoken"), exp: Date.now() + (+qp.get("fbexp") || 3600) * 1000 });
+      qp.delete("fbtoken"); qp.delete("fbexp");
+      history.replaceState(null, "", location.pathname + (qp.toString() ? "?" + qp : ""));
+      setTimeout(() => alert("Facebook connected ✓ — open Studio → ⚙ → Facebook to choose your Page."), 400);
+    }
+  }
   const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   const newCode = () => Array.from({ length: 6 }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join("");
 
@@ -402,12 +437,12 @@
       custom: { label: "Other (RTMP)", icon: "📡", server: "", open: "", hint: "Any platform that gives an RTMP / RTMPS server and key." }
     };
     const plats = Object.assign({}, LS.get("mdh_platforms", {}));
-    const platOn = () => Object.entries(plats).filter(([k, v]) => PLATS[k] && v?.on && v.key && (v.server || PLATS[k].server));
+    const platOn = () => Object.entries(plats).filter(([k, v]) => PLATS[k] && v?.on && ((k === "facebook" && v.mode === "api" && v.pageId) || (v.key && (v.server || PLATS[k].server))));
     const targetUrl = (k, v) => { const sv = (v.server || PLATS[k].server).trim(); return sv.endsWith("/") ? sv + v.key : sv + "/" + v.key; };
     function openNativeSettings() {
       const body = dialog(`<h3>Studio settings</h3>
         <b>Go live directly to</b> <span class="note">(switch on one or several)</span>
-        <div class="plats">${Object.entries(PLATS).map(([k, P]) => { const v = plats[k]; return `<div class="plat"><button type="button" data-plat="${k}" class="${v?.key ? "gold" : ""}">${P.icon} ${P.label} ${v?.key ? "✓" : "＋"}</button>${v?.key ? `<label class="tog"><input type="checkbox" data-pon="${k}" ${v.on ? "checked" : ""}> live here</label>` : ""}</div>`; }).join("")}</div>
+        <div class="plats">${Object.entries(PLATS).map(([k, P]) => { const v = plats[k]; const con = v?.key || v?.mode === "api"; return `<div class="plat"><button type="button" data-plat="${k}" class="${con ? "gold" : ""}">${P.icon} ${P.label} ${con ? "✓" : "＋"}</button>${con ? `<label class="tog"><input type="checkbox" data-pon="${k}" ${v.on ? "checked" : ""}> live here</label>` : ""}</div>`; }).join("")}</div>
         <p class="note">Each extra platform sends another copy of the video — 2 platforms ≈ 2–3 GB per hour of data. Needs a strong signal.</p>
         <div class="row2"><label class="fld">Layout<select name="orient"><option value="landscape" ${settings.orient !== "portrait" ? "selected" : ""}>Landscape (YouTube/FB)</option><option value="portrait" ${settings.orient === "portrait" ? "selected" : ""}>Portrait (TikTok/IG)</option></select></label>
         <label class="fld">Quality<select name="quality"><option value="720" ${settings.quality !== "480" ? "selected" : ""}>720p</option><option value="480" ${settings.quality === "480" ? "selected" : ""}>480p (weak data)</option></select></label></div>
@@ -428,7 +463,37 @@
       body.querySelectorAll("[data-plat]").forEach(b => b.onclick = () => $("#dlg").close("plat:" + b.dataset.plat));
       body.querySelectorAll("[data-pon]").forEach(c => c.onchange = () => { plats[c.dataset.pon].on = c.checked; LS.set("mdh_platforms", plats); });
     }
+    async function facebookDialog() {
+      const v = plats.facebook || {}, u = FB.user();
+      const body = dialog(`<h3>📘 Facebook</h3>
+        ${v.mode === "api" ? `<p>Connected to <b>${esc(v.pageName || "your Page")}</b> ✓</p>` : ""}
+        <button type="button" class="gold big" id="fbLogin">🔗 ${u ? "Reconnect" : "Connect with Facebook"}</button>
+        <p class="note">Logs in on Facebook's own page (in Chrome) and comes back here. Then pick the Page to go live on — no stream key needed. Login lasts about an hour or two; tap Connect again before a match if it expires.</p>
+        <div id="fbPages">${u ? '<p class="note">Loading your Pages…</p>' : ""}</div>
+        <details><summary class="note">Or paste a stream key instead</summary>
+          <label class="fld">Server URL<input name="server" value="${esc(v.server || PLATS.facebook.server)}"></label>
+          <label class="fld">Stream key<input name="key" type="password" value="${esc(v.key || "")}"></label></details>
+        <div class="btns">${v.key || v.mode ? '<button value="remove" class="red">Remove</button>' : ""}<button value="cancel">Back</button><button value="save" class="gold">Save</button></div>`, (rv, f) => {
+        if (rv === "remove") delete plats.facebook;
+        else if (rv === "save") {
+          const pick = body.querySelector("input[name=fbpage]:checked");
+          if (pick) plats.facebook = { on: true, mode: "api", pageId: pick.value, pageName: pick.dataset.name };
+          else if (f.key?.trim()) plats.facebook = { on: true, server: f.server.trim(), key: f.key.trim() };
+        }
+        LS.set("mdh_platforms", plats); msg(nativeStatus()); openNativeSettings();
+      });
+      body.querySelector("#fbLogin").onclick = () => openExt(FB.loginUrl());
+      if (u) {
+        try {
+          const pages = await FB.pages();
+          body.querySelector("#fbPages").innerHTML = pages.length
+            ? "<b>Go live on:</b>" + pages.map(p => `<label class="fld" style="display:flex;gap:8px;align-items:center"><input type="radio" name="fbpage" value="${esc(p.id)}" data-name="${esc(p.name)}" style="width:auto" ${v.pageId === p.id ? "checked" : ""}> ${esc(p.name)}</label>`).join("")
+            : '<p class="note">No Pages found. Make sure you are an admin of the Page and allowed all permissions when connecting.</p>';
+        } catch (e) { body.querySelector("#fbPages").innerHTML = `<p class="note">${esc(e.message)}</p>`; }
+      }
+    }
     function platformDialog(k) {
+      if (k === "facebook" && FB.enabled) return facebookDialog();
       const P = PLATS[k], v = plats[k] || {};
       const body = dialog(`<h3>${P.icon} ${P.label}</h3>
         <p class="note">${P.hint}</p>
@@ -456,9 +521,25 @@
       if (!live.length && !pend.length && isLive) stopLive();
       if (!live.length && !pend.length && wantLive && bad.length) { wantLive = false; $("#btnLive").textContent = "Go Live"; $("#btnLive").className = "gold"; }
     };
-    function nativeGoLive() {
-      const dests = platOn().map(([k, v]) => ({ name: PLATS[k].label, url: targetUrl(k, v) }));
-      if (!dests.length) { openNativeSettings(); msg("Switch on at least one platform first."); return; }
+    let fbLive = null;
+    async function nativeGoLive() {
+      const on = platOn();
+      if (!on.length) { openNativeSettings(); msg("Switch on at least one platform first."); return; }
+      const dests = [];
+      for (const [k, v] of on) {
+        if (k === "facebook" && v.mode === "api") {
+          try {
+            msg("Creating the Facebook live post…");
+            const page = (await FB.pages()).find(p => p.id === v.pageId);
+            if (!page) throw new Error("Page not found — reconnect Facebook");
+            const title = state.title || `${state.players[0].name} vs ${state.players[1].name}`;
+            const lv = await FB.call(`${page.id}/live_videos`, { status: "LIVE_NOW", title, description: `${title} — live on Malawi Darts Hub 🎯 #MalawiDartsHub`, access_token: page.access_token }, "POST");
+            fbLive = { id: lv.id, token: page.access_token };
+            dests.push({ name: "Facebook · " + page.name, url: lv.secure_stream_url || lv.stream_url });
+          } catch (e) { msg("Facebook: " + e.message + " (tap ⚙ → Facebook → Reconnect)"); }
+        } else dests.push({ name: PLATS[k].label, url: targetUrl(k, v) });
+      }
+      if (!dests.length) return;
       for (const k in destState) delete destState[k];
       wantLive = true; $("#btnLive").textContent = "Connecting…";
       if (!MDHNative.goLive(JSON.stringify(dests))) { wantLive = false; $("#btnLive").textContent = "Go Live"; msg("Could not start — check the stream keys."); }
@@ -555,6 +636,7 @@
     }
     function stopLive() {
       if (NATIVE) { try { MDHNative.endLive(); } catch {} }
+      if (typeof fbLive !== "undefined" && fbLive) { FB.call(fbLive.id, { end_live_video: "true", access_token: fbLive.token }, "POST").catch(() => {}); fbLive = null; }
       wantLive = false;
       if (whipResource) fetch(whipResource, { method: "DELETE", headers: settings.whipToken ? { Authorization: "Bearer " + settings.whipToken } : {} }).catch(() => {});
       whipResource = null;
