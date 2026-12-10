@@ -29,7 +29,7 @@
       const q = new URLSearchParams(params);
       const r = await fetch(`${this.graph}/${path}${method === "GET" ? "?" + q : ""}`, method === "GET" ? {} : { method, body: q });
       const j = await r.json().catch(() => ({}));
-      if (!r.ok || j.error) throw new Error(j.error?.message || "Facebook error " + r.status);
+      if (!r.ok || j.error) throw new Error(j.error?.error_user_msg || j.error?.message || "Facebook error " + r.status);
       return j;
     },
     async pages() {
@@ -536,7 +536,7 @@
             const lv = await FB.call(`${page.id}/live_videos`, { status: "LIVE_NOW", title, description: `${title} — live on Malawi Darts Hub 🎯 #MalawiDartsHub`, access_token: page.access_token }, "POST");
             fbLive = { id: lv.id, token: page.access_token };
             dests.push({ name: "Facebook · " + page.name, url: lv.secure_stream_url || lv.stream_url });
-          } catch (e) { msg("Facebook: " + e.message + " (tap ⚙ → Facebook → Reconnect)"); }
+          } catch (e) { msg("Facebook: " + e.message + (/followers/i.test(e.message) ? "" : " (tap ⚙ → Facebook → Reconnect)")); alert("Facebook: " + e.message); }
         } else dests.push({ name: PLATS[k].label, url: targetUrl(k, v) });
       }
       if (!dests.length) return;
