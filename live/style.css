@@ -84,3 +84,9 @@ html.native .apk{display:none!important}
 .seg{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0}
 .seg button{padding:12px 6px;font-weight:700}
 dialog{max-height:92vh;overflow:auto}
+.laybtn{flex:0 0 auto;align-self:stretch;min-width:92px;font-weight:700;font-size:12px;border-color:var(--gold);color:var(--gold)}
+.chip.off{opacity:.45}.chip .nocam{width:96px;height:54px;border-radius:6px;background:#000;display:flex;align-items:center;justify-content:center;font-size:22px}
+.chip .acts button{min-width:26px}
+html.native body.native-frames .stage{background:#000;height:auto;border:0}
+html.native body.native-frames #cv{display:block}
+body.studio-on .wm{display:none}

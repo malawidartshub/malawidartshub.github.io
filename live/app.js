@@ -150,15 +150,18 @@
     currentRole = "studio";
     await guard("studio_start");
     LS.set("mdh_dev_name", $("#devName").value.trim());
-    show("studio"); keepAwake();
+    show("studio"); keepAwake(); document.body.classList.add("studio-on");
     const cv = $("#cv"), ctx = cv.getContext("2d");
-    const settings = Object.assign({ orient: "landscape", quality: "720", overlay: true, whip: "", whipLabel: "", whipToken: "" }, LS.get("mdh_studio_settings", {}));
+    const settings = Object.assign({ orient: "landscape", quality: "720", overlay: true, layout: "split", whip: "", whipLabel: "", whipToken: "" }, LS.get("mdh_studio_settings", {}));
     let code = LS.get("mdh_room_code") || newCode();
     let state = MDHScore.norm(LS.get("mdh_match_state") || MDHScore.newMatch());
     const sources = new Map(); // id -> {video, label, stream}
     const presence = new Map(); // deviceId -> {role, name, device, since}
     const calls = new Map();    // deviceId -> PeerJS media call
-    let mainId = "local", pipId = null;
+    let mainId = "local", secondId = null;   // what is on air
+    const offAir = new Set();                // cameras switched off
+    // Android app: "camera" = native camera + overlay (best quality); "frames" = this page's mixed picture is sent to the encoder
+    let nativeMode = "camera", frameTimer = null;
     const msg = t => ($("#studioMsg").textContent = t);
 
     // local camera (in the Android app the camera belongs to the native encoder)
@@ -167,12 +170,11 @@
       document.body.classList.add("native-studio"); document.documentElement.classList.add("native-studio");
       window.MDHNativeStudio = e => { if (e.studio === "error") alert(e.message); };
       if (!MDHNative.startStudio(settings.orient !== "portrait", +settings.quality || 720)) alert("Could not open the camera. Allow Camera and Microphone for MDH Live in your phone settings.");
-      mainId = null;
+      mainId = "local";
       addEventListener("pagehide", () => { try { MDHNative.stopStudio(); } catch {} });
     } else {
-      const local = await getCam("environment", true);
-      micTrack = local.getAudioTracks()[0] || null;
-      addSource("local", new MediaStream(local.getVideoTracks()), "This phone");
+      var webLocal = await getCam("environment", true);
+      micTrack = webLocal.getAudioTracks()[0] || null;
     }
 
     function addSource(id, stream, label) {
@@ -181,38 +183,86 @@
         const v = document.createElement("video");
         v.muted = true; v.playsInline = true; v.autoplay = true;
         src = { video: v, label }; sources.set(id, src);
+        // a new camera phone goes on air as the second picture automatically
+        if (id !== "local" && !secondId && id !== mainId) secondId = id;
       }
       src.stream = stream; src.label = label; src.video.srcObject = stream; src.video.play().catch(() => {});
-      renderChips();
+      renderChips(); updateNativeMode();
     }
     function removeSource(id) {
       const s = sources.get(id); if (!s || id === "local") return;
-      s.video.srcObject = null; sources.delete(id);
-      if (mainId === id) mainId = NATIVE ? null : "local";
-      if (pipId === id) pipId = null;
-      renderChips();
+      s.video.srcObject = null; sources.delete(id); offAir.delete(id);
+      if (mainId === id) mainId = "local";
+      if (secondId === id) secondId = null;
+      renderChips(); updateNativeMode();
     }
+    const camIds = () => { const ids = [...sources.keys()]; if (NATIVE && !ids.includes("local")) ids.unshift("local"); return ids; };
+    const labelOf = id => sources.get(id)?.label || (id === "local" ? "This phone" : "Camera");
+    const onAirMain = () => (offAir.has(mainId) ? camIds().find(i => !offAir.has(i)) : mainId);
+    const onAirSecond = () => (settings.layout !== "single" && secondId && secondId !== onAirMain() && !offAir.has(secondId) && (sources.has(secondId) || (secondId === "local" && nativeMode === "frames")) ? secondId : null);
+    const LAYOUTS = { single: "▣ One camera", split: "◫ Side by side", pip: "⧉ Picture-in-picture" };
     function renderChips() {
       const el = $("#sources"); el.innerHTML = "";
-      for (const [id, s] of sources) {
+      const lay = document.createElement("button");
+      lay.className = "laybtn"; lay.textContent = LAYOUTS[settings.layout] || LAYOUTS.split;
+      lay.onclick = () => { const k = Object.keys(LAYOUTS); settings.layout = k[(k.indexOf(settings.layout) + 1) % k.length]; LS.set("mdh_studio_settings", settings); renderChips(); updateNativeMode(); };
+      el.appendChild(lay);
+      for (const id of camIds()) {
+        const s = sources.get(id), off = offAir.has(id);
         const c = document.createElement("div");
-        c.className = "chip" + (id === mainId ? " main" : "") + (id === pipId ? " pip" : "");
-        c.appendChild(s.video);
-        c.insertAdjacentHTML("beforeend", `<div>${esc(s.label)}</div><div class="acts"><button data-m>Main</button><button data-p>${id === pipId ? "PiP off" : "PiP"}</button></div>`);
-        if (id === "local") { const fb = document.createElement("button"); fb.textContent = "🔄"; c.querySelector(".acts").appendChild(fb); fb.onclick = flipLocal; }
-        c.querySelector("[data-m]").onclick = () => { if (pipId === id) pipId = null; mainId = id; renderChips(); };
-        c.querySelector("[data-p]").onclick = () => { pipId = pipId === id ? null : (id === mainId ? null : id); renderChips(); };
+        c.className = "chip" + (id === mainId ? " main" : "") + (id === secondId ? " pip" : "") + (off ? " off" : "");
+        if (s) c.appendChild(s.video); else c.insertAdjacentHTML("beforeend", `<div class="nocam">📷</div>`);
+        c.insertAdjacentHTML("beforeend", `<div>${esc(labelOf(id))}${id === mainId ? " · 1" : id === secondId ? " · 2" : ""}</div>
+          <div class="acts"><button data-m title="First picture">1</button><button data-p title="Second picture">2</button><button data-o>${off ? "On" : "Off"}</button></div>`);
+        if (id === "local") { const fb = document.createElement("button"); fb.textContent = "🔄"; c.querySelector(".acts").appendChild(fb); fb.onclick = () => (NATIVE && nativeMode === "camera" ? MDHNative.flipCamera() : flipLocal()); }
+        c.querySelector("[data-m]").onclick = () => { if (secondId === id) secondId = mainId; mainId = id; offAir.delete(id); renderChips(); updateNativeMode(); };
+        c.querySelector("[data-p]").onclick = () => {
+          if (secondId === id) secondId = null;
+          else { if (mainId === id) mainId = secondId || camIds().find(i => i !== id) || id; secondId = id; offAir.delete(id); if (settings.layout === "single") settings.layout = "split"; }
+          renderChips(); updateNativeMode();
+        };
+        c.querySelector("[data-o]").onclick = () => { off ? offAir.delete(id) : offAir.add(id); renderChips(); updateNativeMode(); };
         el.appendChild(c);
       }
     }
-    cv.onclick = () => { if (pipId) { [mainId, pipId] = [pipId, mainId]; renderChips(); } };
+    cv.onclick = () => { if (secondId) { [mainId, secondId] = [secondId, mainId]; renderChips(); updateNativeMode(); } };
+
+    // ---------- Android: switch between native camera and mixed picture ----------
+    async function updateNativeMode() {
+      if (!NATIVE) return;
+      const m = onAirMain(), second = settings.layout !== "single" && secondId && secondId !== m && !offAir.has(secondId) ? secondId : null;
+      const needFrames = m !== "local" || !!second;
+      if (needFrames && nativeMode === "camera") {
+        nativeMode = "frames";
+        document.body.classList.add("native-frames");
+        if (!MDHNative.setFramesMode(true)) { nativeMode = "camera"; document.body.classList.remove("native-frames"); msg("Could not switch to multi-camera."); return; }
+        if (m === "local" || second === "local") {
+          try { await new Promise(r => setTimeout(r, 400)); const st = await getCam(localFacing, false); addSource("local", st, "This phone"); } catch (e) { msg("This phone's camera: " + e.message); }
+        }
+        clearInterval(frameTimer);
+        frameTimer = setInterval(() => { try { MDHNative.pushFrame(cv.toDataURL("image/jpeg", 0.72)); } catch {} }, 1000 / 15);
+      } else if (!needFrames && nativeMode === "frames") {
+        clearInterval(frameTimer); frameTimer = null;
+        const loc = sources.get("local");
+        if (loc) { loc.stream?.getTracks().forEach(t => t.stop()); loc.video.srcObject = null; sources.delete("local"); }
+        nativeMode = "camera";
+        document.body.classList.remove("native-frames");
+        await new Promise(r => setTimeout(r, 300));
+        MDHNative.setFramesMode(false);
+        lastOverlayKey = "";
+        renderChips();
+      }
+    }
+    if (NATIVE) setInterval(() => { if (nativeMode === "camera") lastOverlayKey = ""; }, 4000); // re-send scoreboard regularly
+    renderChips();
+    if (!NATIVE && webLocal) addSource("local", new MediaStream(webLocal.getVideoTracks()), "This phone");
 
     let localFacing = "environment";
     async function flipLocal() {
       localFacing = localFacing === "environment" ? "user" : "environment";
       try {
         const ns = await getCam(localFacing, false);
-        sources.get("local").stream?.getVideoTracks().forEach(t => t.stop());
+        sources.get("local")?.stream?.getVideoTracks().forEach(t => t.stop());
         addSource("local", ns, "This phone");
       } catch (e) { msg("Could not switch camera: " + e.message); }
     }
@@ -300,20 +350,37 @@
       }
       try { MDHNative.setOverlay(cv.toDataURL("image/png")); } catch (e) { console.warn(e); }
     }
+    function drawTile(id, x, y, w, h, u) {
+      const src = sources.get(id);
+      ctx.save(); ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
+      if (!src || !drawCover(src.video, x, y, w, h)) {
+        ctx.fillStyle = "#111"; ctx.fillRect(x, y, w, h);
+        ctx.fillStyle = "#888"; ctx.font = `700 ${2.2 * u}px system-ui`; ctx.textAlign = "center";
+        ctx.fillText("Waiting for camera…", x + w / 2, y + h / 2); ctx.textAlign = "left";
+      }
+      ctx.restore();
+    }
     function draw() {
-      if (NATIVE) return drawNativeOverlay();
+      if (NATIVE && nativeMode === "camera") return drawNativeOverlay();
       const W = cv.width, H = cv.height, u = Math.min(W, H) / 54;
       ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H);
-      const m = sources.get(mainId);
-      if (!m || !drawCover(m.video, 0, 0, W, H)) {
+      const m = onAirMain(), second = onAirSecond();
+      if (!m) {
         ctx.fillStyle = "#888"; ctx.font = `700 ${2.4 * u}px system-ui`; ctx.textAlign = "center";
-        ctx.fillText("Waiting for camera…", W / 2, H / 2); ctx.textAlign = "left";
-      }
-      const p = pipId && sources.get(pipId);
-      if (p) {
-        const pw = (W < H ? 0.42 : 0.28) * W, ph = pw * 9 / 16, px = W - pw - 2 * u, py = W < H ? H * 0.16 : H * 0.27;
-        ctx.save(); rr(px, py, pw, ph, u); ctx.clip(); drawCover(p.video, px, py, pw, ph); ctx.restore();
-        ctx.strokeStyle = "#e4b021"; ctx.lineWidth = 0.35 * u; rr(px, py, pw, ph, u); ctx.stroke();
+        ctx.fillText("All cameras are off", W / 2, H / 2); ctx.textAlign = "left";
+      } else if (second && settings.layout === "split") {
+        // side by side (landscape) or stacked (portrait); each picture is cropped to fill its half
+        const g = Math.max(2, Math.round(0.25 * u));
+        if (W >= H) { const hw = (W - g) / 2; drawTile(m, 0, 0, hw, H, u); drawTile(second, hw + g, 0, hw, H, u); }
+        else { const hh = (H - g) / 2; drawTile(m, 0, 0, W, hh, u); drawTile(second, 0, hh + g, W, hh, u); }
+        ctx.fillStyle = "#e4b021"; if (W >= H) ctx.fillRect((W - g) / 2, 0, g, H); else ctx.fillRect(0, (H - g) / 2, W, g);
+      } else {
+        drawTile(m, 0, 0, W, H, u);
+        if (second) {
+          const pw = (W < H ? 0.42 : 0.28) * W, ph = pw * 9 / 16, px = W - pw - 2 * u, py = W < H ? H * 0.16 : H * 0.27;
+          ctx.save(); rr(px, py, pw, ph, u); ctx.clip(); drawTile(second, px, py, pw, ph, u); ctx.restore();
+          ctx.strokeStyle = "#e4b021"; ctx.lineWidth = 0.35 * u; rr(px, py, pw, ph, u); ctx.stroke();
+        }
       }
       if (settings.overlay) drawScore(W, H, u);
       // MDH logo — always on, top-right (not configurable)
@@ -664,7 +731,7 @@
       recorder.start(1000); $("#recBadge").hidden = false; $("#btnRec").textContent = "Stop rec";
     };
 
-    window.__mdhStudio = { get state() { return state; }, sources, presence, get code() { return code; }, draw };
+    window.__mdhStudio = { get state() { return state; }, sources, presence, addSource, get code() { return code; }, draw };
   }
 
   // =====================================================================

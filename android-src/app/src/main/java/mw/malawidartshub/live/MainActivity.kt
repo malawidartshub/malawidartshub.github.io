@@ -52,6 +52,10 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
   private var stream: MultiStream? = null
   private var camera: Camera2Source? = null
   private var overlay: ImageFilterRender? = null
+  private var lastOverlay: android.graphics.Bitmap? = null
+  private var frameSource: FrameSource? = null
+  private var framesMode = false
+  private val clearBitmap by lazy { android.graphics.Bitmap.createBitmap(2, 2, android.graphics.Bitmap.Config.ARGB_8888) }
   private var surfaceReady = false
   private var landscape = true
   private var destinations: List<Pair<String, String>> = emptyList() // name, url
@@ -170,12 +174,39 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     for (i in 0 until MAX_DEST) s.getStreamClient(MultiType.RTMP, i).setReTries(10)
     val ov = ImageFilterRender()
     s.getGlInterface().addFilter(ov)
-    ov.setScale(100f, 100f)
-    ov.setPosition(TranslateTo.TOP_LEFT)
-    stream = s; camera = cam; overlay = ov
+    stream = s; camera = cam; overlay = ov; framesMode = false; frameSource = null
+    applyOverlay()
     preview.visibility = View.VISIBLE
     if (surfaceReady && !s.isOnPreview) s.startPreview(preview)
     return true
+  }
+
+  /** (Re)apply the scoreboard/logo picture. The GL filter forgets it whenever the camera view is rebuilt. */
+  private fun applyOverlay() {
+    val ov = overlay ?: return
+    ov.setScale(100f, 100f)
+    ov.setPosition(TranslateTo.TOP_LEFT)
+    val src = if (framesMode) clearBitmap else lastOverlay
+    if (src != null) ov.setImage(src.copy(android.graphics.Bitmap.Config.ARGB_8888, false))
+  }
+
+  private fun setFrames(on: Boolean): Boolean {
+    val s = stream ?: return false
+    if (on == framesMode) return true
+    return try {
+      if (on) {
+        val fs = FrameSource()
+        s.changeVideoSource(fs)
+        frameSource = fs; camera = null
+      } else {
+        val cam = Camera2Source(this)
+        s.changeVideoSource(cam)
+        camera = cam; frameSource = null
+      }
+      framesMode = on
+      applyOverlay()
+      true
+    } catch (e: Exception) { false }
   }
 
   private fun releaseStream() {
@@ -184,7 +215,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
       try { if (s.isOnPreview) s.stopPreview() } catch (_: Exception) {}
       try { s.release() } catch (_: Exception) {}
     }
-    stream = null; camera = null; overlay = null
+    stream = null; camera = null; overlay = null; frameSource = null; framesMode = false
     preview.visibility = View.GONE
     requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
   }
@@ -218,6 +249,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
   override fun surfaceCreated(holder: SurfaceHolder) {
     surfaceReady = true
     stream?.let { if (!it.isOnPreview) it.startPreview(preview) }
+    preview.postDelayed({ applyOverlay() }, 400)
+    preview.postDelayed({ applyOverlay() }, 1500)
   }
   override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
     stream?.getGlInterface()?.setPreviewResolution(width, height)
@@ -271,7 +304,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
       if (b64.isEmpty()) return
       val bytes = Base64.decode(b64, Base64.DEFAULT)
       val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return
-      runOnUiThread { overlay?.setImage(bmp) }
+      runOnUiThread { lastOverlay = bmp; applyOverlay() }
     }
 
     /** JSON array of {name, url} with full rtmp(s)://server/key URLs. */
@@ -292,6 +325,23 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     }
 
     @JavascriptInterface fun endLive() = runOnUiThread { stopAll() }
+
+    /** true = encode the page's mixed picture (two cameras), false = this phone's camera + overlay */
+    @JavascriptInterface fun setFramesMode(on: Boolean): Boolean {
+      var ok = false
+      val done = java.util.concurrent.CountDownLatch(1)
+      runOnUiThread { ok = setFrames(on); done.countDown() }
+      done.await(5, java.util.concurrent.TimeUnit.SECONDS)
+      return ok
+    }
+
+    @JavascriptInterface fun pushFrame(dataUrl: String) {
+      val fs = frameSource ?: return
+      val b64 = dataUrl.substringAfter(",", "")
+      if (b64.isEmpty()) return
+      val bytes = Base64.decode(b64, Base64.DEFAULT)
+      BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let { fs.update(it) }
+    }
 
     @JavascriptInterface fun openExternal(url: String) = runOnUiThread { openInBrowser(Uri.parse(url)) }
   }
