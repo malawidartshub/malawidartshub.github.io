@@ -168,7 +168,11 @@
     let micTrack = null;
     if (NATIVE) {
       document.body.classList.add("native-studio"); document.documentElement.classList.add("native-studio");
-      window.MDHNativeStudio = e => { if (e.studio === "error") alert(e.message); };
+      let overlayShown = false;
+      window.MDHNativeStudio = e => {
+        if (e.studio === "error") alert(e.message);
+        if (e.studio === "overlay" && !overlayShown) { overlayShown = true; $("#studioMsg").textContent = "Scoreboard + logo attached to the stream ✓"; }
+      };
       if (!MDHNative.startStudio(settings.orient !== "portrait", +settings.quality || 720)) alert("Could not open the camera. Allow Camera and Microphone for MDH Live in your phone settings.");
       mainId = "local";
       addEventListener("pagehide", () => { try { MDHNative.stopStudio(); } catch {} });
@@ -205,7 +209,11 @@
       const el = $("#sources"); el.innerHTML = "";
       const lay = document.createElement("button");
       lay.className = "laybtn"; lay.textContent = LAYOUTS[settings.layout] || LAYOUTS.split;
-      lay.onclick = () => { const k = Object.keys(LAYOUTS); settings.layout = k[(k.indexOf(settings.layout) + 1) % k.length]; LS.set("mdh_studio_settings", settings); renderChips(); updateNativeMode(); };
+      lay.onclick = () => {
+        const k = Object.keys(LAYOUTS); settings.layout = k[(k.indexOf(settings.layout) + 1) % k.length];
+        LS.set("mdh_studio_settings", settings); renderChips(); updateNativeMode();
+        if (settings.layout !== "single" && camIds().length < 2) msg("Side by side needs a second camera: tap Invite and join from another phone as 📷 Camera.");
+      };
       el.appendChild(lay);
       for (const id of camIds()) {
         const s = sources.get(id), off = offAir.has(id);

@@ -172,22 +172,35 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     } catch (e: Exception) { false }
     if (!ok) { try { s.release() } catch (_: Exception) {}; return false }
     for (i in 0 until MAX_DEST) s.getStreamClient(MultiType.RTMP, i).setReTries(10)
-    val ov = ImageFilterRender()
-    s.getGlInterface().addFilter(ov)
-    stream = s; camera = cam; overlay = ov; framesMode = false; frameSource = null
-    applyOverlay()
+    stream = s; camera = cam; framesMode = false; frameSource = null
+    attachOverlay()
     preview.visibility = View.VISIBLE
     if (surfaceReady && !s.isOnPreview) s.startPreview(preview)
     return true
   }
 
-  /** (Re)apply the scoreboard/logo picture. The GL filter forgets it whenever the camera view is rebuilt. */
+  /**
+   * The video engine throws away all picture layers whenever the camera view restarts
+   * (e.g. when the phone turns sideways), so the scoreboard layer is re-created each time.
+   */
+  private fun attachOverlay() {
+    val s = stream ?: return
+    val ov = ImageFilterRender()
+    s.getGlInterface().setFilter(ov)   // replaces layer 0, or adds it if the engine has none
+    overlay = ov
+    applyOverlay()
+  }
+
+  /** Put the latest scoreboard/logo picture on the layer. */
   private fun applyOverlay() {
     val ov = overlay ?: return
     ov.setScale(100f, 100f)
     ov.setPosition(TranslateTo.TOP_LEFT)
     val src = if (framesMode) clearBitmap else lastOverlay
-    if (src != null) ov.setImage(src.copy(android.graphics.Bitmap.Config.ARGB_8888, false))
+    if (src != null) {
+      ov.setImage(src.copy(android.graphics.Bitmap.Config.ARGB_8888, false))
+      if (!framesMode) studioEvent("overlay", "${src.width}x${src.height}")
+    }
   }
 
   private fun setFrames(on: Boolean): Boolean {
@@ -249,7 +262,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
   override fun surfaceCreated(holder: SurfaceHolder) {
     surfaceReady = true
     stream?.let { if (!it.isOnPreview) it.startPreview(preview) }
-    preview.postDelayed({ applyOverlay() }, 400)
+    preview.postDelayed({ attachOverlay() }, 300)
     preview.postDelayed({ applyOverlay() }, 1500)
   }
   override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
@@ -317,6 +330,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
       runOnUiThread {
         val s = stream ?: return@runOnUiThread event(0, "failed", "Camera not ready")
         destinations = list
+        attachOverlay()
         list.forEachIndexed { i, d ->
           try { s.startStream(MultiType.RTMP, i, d.second); active.add(i) } catch (e: Exception) { event(i, "failed", e.message ?: "start failed") }
         }
