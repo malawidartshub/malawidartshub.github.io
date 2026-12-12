@@ -309,6 +309,14 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     @JavascriptInterface fun stopStudio() = runOnUiThread { releaseStream() }
 
+    @JavascriptInterface fun zoomRange(): String = try {
+      val r = camera?.getZoomRange(); if (r != null) "${r.lower},${r.upper}" else "1,1"
+    } catch (_: Exception) { "1,1" }
+
+    @JavascriptInterface fun setZoom(level: Float) = runOnUiThread {
+      try { camera?.let { c -> val r = c.getZoomRange(); c.setZoom(level.coerceIn(r.lower, r.upper)) } } catch (_: Exception) {}
+    }
+
     @JavascriptInterface fun flipCamera() = runOnUiThread { try { camera?.switchCamera() } catch (_: Exception) {} }
 
     /** Transparent PNG (data URL) with the MDH logo + scoreboard, same size as the stream. */

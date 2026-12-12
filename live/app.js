@@ -152,7 +152,7 @@
     LS.set("mdh_dev_name", $("#devName").value.trim());
     show("studio"); keepAwake(); document.body.classList.add("studio-on");
     const cv = $("#cv"), ctx = cv.getContext("2d");
-    const settings = Object.assign({ orient: "landscape", quality: "720", overlay: true, layout: "split", whip: "", whipLabel: "", whipToken: "" }, LS.get("mdh_studio_settings", {}));
+    const settings = Object.assign({ orient: "landscape", quality: "720", overlay: true, layout: "split", sbPos: "right", sbSize: "m", logoSize: "m", whip: "", whipLabel: "", whipToken: "" }, LS.get("mdh_studio_settings", {}));
     let code = LS.get("mdh_room_code") || newCode();
     let state = MDHScore.norm(LS.get("mdh_match_state") || MDHScore.newMatch());
     const sources = new Map(); // id -> {video, label, stream}
@@ -239,7 +239,7 @@
     async function updateNativeMode() {
       if (!NATIVE) return;
       const m = onAirMain(), second = settings.layout !== "single" && secondId && secondId !== m && !offAir.has(secondId) ? secondId : null;
-      const needFrames = m !== "local" || !!second;
+      const needFrames = m !== "local" || !!second || adShow?.ad.type === "video";
       if (needFrames && nativeMode === "camera") {
         nativeMode = "frames";
         document.body.classList.add("native-frames");
@@ -290,11 +290,20 @@
       return true;
     }
     function rr(x, y, w, h, r) { ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x, y, w, h, r) : ctx.rect(x, y, w, h); }
-    function drawScore(W, H, u) {
+    const SB_K = { s: 0.72, m: 0.85, l: 1 }, LOGO_K = { s: 0.7, m: 1, l: 1.3 };
+    function drawLogo(W, H, u) {
+      if (!(logo.complete && logo.naturalWidth)) return 0;
+      const lh = (W < H ? 0.1 : 0.16) * H * (LOGO_K[settings.logoSize] || 1), lw = lh * logo.naturalWidth / logo.naturalHeight;
+      ctx.globalAlpha = 0.97; ctx.drawImage(logo, W - lw - 1.5 * u, 1.5 * u, lw, lh); ctx.globalAlpha = 1;
+      return lh;
+    }
+    function drawScore(W, H, u0) {
       const s = MDHScore.norm(state), portrait = W < H;
-      const bw = portrait ? W - 2 * u * 2 : Math.min(W * 0.52, 720);
-      const rowH = 5.6 * u, headH = 3 * u, x = 2 * u, bh = headH + rowH * 2;
-      const y = H - bh - 2 * u;
+      const u = u0 * (SB_K[settings.sbSize] || 0.85);
+      const bw = portrait ? W - 4 * u0 : Math.min(W * 0.5, 52 * u);
+      const rowH = 5.6 * u, headH = 3 * u, bh = headH + rowH * 2;
+      const x = portrait || settings.sbPos === "left" ? 2 * u0 : W - bw - 2 * u0;
+      const y = H - bh - 2 * u0;
       // header
       ctx.fillStyle = "#e4b021"; rr(x, y, bw, headH, [u, u, 0, 0]); ctx.fill();
       ctx.fillStyle = "#111"; ctx.font = `800 ${1.6 * u}px system-ui,Arial`; ctx.textBaseline = "middle";
@@ -347,15 +356,14 @@
     function drawNativeOverlay() {
       const W = cv.width, H = cv.height, u = Math.min(W, H) / 54;
       const s = state, flashOn = s.flash && Date.now() - s.flash.at < 3500;
-      const key = JSON.stringify([s.players, s.thrower, s.leg, s.turn, s.title, s.winner, s.game, s.target, s.format, s.mode, s.doubleOut, flashOn ? s.flash.text : "", settings.overlay, W, H, logo.complete]);
+      const ad = currentAd();
+      const key = JSON.stringify([s.players, s.thrower, s.leg, s.turn, s.title, s.winner, s.game, s.target, s.format, s.mode, s.doubleOut, flashOn ? s.flash.text : "", settings.overlay, settings.sbPos, settings.sbSize, settings.logoSize, W, H, logo.complete, ad ? ad.id + ad.mode : ""]);
       if (key === lastOverlayKey) return;
       lastOverlayKey = key;
       ctx.clearRect(0, 0, W, H);
-      if (settings.overlay) drawScore(W, H, u);
-      if (logo.complete && logo.naturalWidth) {
-        const lh = (W < H ? 0.13 : 0.22) * H, lw = lh * logo.naturalWidth / logo.naturalHeight;
-        ctx.drawImage(logo, W - lw - 1.5 * u, 1.5 * u, lw, lh);
-      }
+      if (ad && ad.mode === "full") drawAd(ad, W, H, u);
+      else { if (settings.overlay) drawScore(W, H, u); if (ad) drawAd(ad, W, H, u); }
+      drawLogo(W, H, u);
       try { MDHNative.setOverlay(cv.toDataURL("image/png")); } catch (e) { console.warn(e); }
     }
     function drawTile(id, x, y, w, h, u) {
@@ -390,13 +398,88 @@
           ctx.strokeStyle = "#e4b021"; ctx.lineWidth = 0.35 * u; rr(px, py, pw, ph, u); ctx.stroke();
         }
       }
-      if (settings.overlay) drawScore(W, H, u);
-      // MDH logo — always on, top-right (not configurable)
-      if (logo.complete && logo.naturalWidth) {
-        const lh = (W < H ? 0.13 : 0.22) * H, lw = lh * logo.naturalWidth / logo.naturalHeight;
-        ctx.globalAlpha = 0.95; ctx.drawImage(logo, W - lw - 1.5 * u, 1.5 * u, lw, lh); ctx.globalAlpha = 1;
-      } else { ctx.fillStyle = "#e4b021"; ctx.font = `900 ${2 * u}px system-ui`; ctx.textAlign = "right"; ctx.fillText("MALAWI DARTS HUB", W - 1.5 * u, 3 * u); ctx.textAlign = "left"; }
+      const ad = currentAd();
+      if (ad && ad.mode === "full") drawAd(ad, W, H, u);
+      else { if (settings.overlay) drawScore(W, H, u); if (ad) drawAd(ad, W, H, u); }
+      // MDH logo — always on, top-right (not configurable off)
+      if (!drawLogo(W, H, u)) { ctx.fillStyle = "#e4b021"; ctx.font = `900 ${2 * u}px system-ui`; ctx.textAlign = "right"; ctx.fillText("MALAWI DARTS HUB", W - 1.5 * u, 3 * u); ctx.textAlign = "left"; }
     }
+    // ---------- sponsor / advert spots ----------
+    const ads = [];            // {id, name, type, el}
+    let adShow = null;         // {ad, mode, until}
+    let adCursor = 0, lastAdEnd = Date.now();
+    const adOpts = Object.assign({ dur: 10, mode: "banner", every: 0 }, LS.get("mdh_ad_opts", {}));
+    function currentAd() {
+      if (!adShow) return null;
+      const a = adShow.ad, vidDone = a.type === "video" && a.el.ended;
+      if (Date.now() > adShow.until || vidDone) { if (a.type === "video") a.el.pause(); adShow = null; lastAdEnd = Date.now(); updateNativeMode(); msg("Advert finished."); return null; }
+      return { ...a, mode: adShow.mode };
+    }
+    function showAd(i) {
+      if (!ads.length) return msg("Add a sponsor picture or video first (📢 Ads).");
+      const a = ads[(i ?? adCursor) % ads.length]; adCursor = ((i ?? adCursor) + 1) % ads.length;
+      if (a.type === "video") { a.el.currentTime = 0; a.el.muted = true; a.el.play().catch(() => {}); }
+      adShow = { ad: a, mode: adOpts.mode, until: Date.now() + Math.max(2, +adOpts.dur || 10) * 1000 };
+      updateNativeMode(); msg(`Showing advert: ${a.name}`);
+    }
+    function stopAd() { if (adShow?.ad.type === "video") adShow.ad.el.pause(); adShow = null; lastAdEnd = Date.now(); updateNativeMode(); }
+    setInterval(() => { if (!adShow && +adOpts.every > 0 && ads.length && Date.now() - lastAdEnd > adOpts.every * 60000) showAd(); }, 1000);
+    function drawAd(a, W, H, u) {
+      const el = a.el, iw = el.videoWidth || el.naturalWidth, ih = el.videoHeight || el.naturalHeight;
+      if (!iw || !ih) return;
+      let x, y, w, h;
+      if (a.mode === "full") { x = 0; y = 0; w = W; h = H; ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H); }
+      else if (W >= H) { w = (settings.sbPos === "left" ? 0.4 : 0.44) * W; h = 0.2 * H; x = settings.sbPos === "left" ? W - w - 2 * u : 2 * u; y = H - h - 2 * u; }
+      else { w = W - 4 * u - 0.22 * W; h = 0.09 * H; x = 2 * u; y = 1.5 * u; }
+      if (a.mode !== "full") { ctx.fillStyle = "rgba(0,0,0,.75)"; rr(x, y, w, h, u); ctx.fill(); ctx.strokeStyle = "#e4b021"; ctx.lineWidth = 0.3 * u; rr(x, y, w, h, u); ctx.stroke(); }
+      const sc = Math.min(w / iw, h / ih) * (a.mode === "full" ? 1 : 0.92), dw = iw * sc, dh = ih * sc;
+      ctx.drawImage(el, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
+    }
+    $("#btnAds").onclick = () => {
+      const body = dialog(`<h3>📢 Sponsors & adverts</h3>
+        <p class="note">Pick sponsor banners, posters or short videos from the gallery. They show on the stream for the time you set, then the match comes back.</p>
+        <label class="fld">Add pictures / videos<input type="file" id="adFiles" accept="image/*,video/*" multiple></label>
+        <div id="adList">${ads.map((a, i) => `<div class="dev"><div>${a.type === "video" ? "🎬" : "🖼"} ${esc(a.name)}</div><div style="display:flex;gap:6px"><button type="button" data-show="${i}" class="gold">Show</button><button type="button" data-del="${i}">✕</button></div></div>`).join("") || '<p class="note">No adverts yet.</p>'}</div>
+        <div class="row2"><label class="fld">Show as<select name="mode"><option value="banner" ${adOpts.mode === "banner" ? "selected" : ""}>Banner (match stays on)</option><option value="full" ${adOpts.mode === "full" ? "selected" : ""}>Full screen</option></select></label>
+        <label class="fld">Seconds on screen<input name="dur" type="number" min="2" max="300" value="${adOpts.dur}"></label></div>
+        <label class="fld">Repeat automatically every (minutes, 0 = off)<input name="every" type="number" min="0" max="120" value="${adOpts.every}"></label>
+        <p class="note">Adverts last until the app is closed. Videos play muted.</p>
+        <div class="btns">${adShow ? '<button value="stop" class="red">Stop advert</button>' : ""}<button value="cancel">Close</button><button value="save" class="gold">Save</button></div>`, (rv, f) => {
+        if (rv === "stop") return stopAd();
+        if (rv !== "save" && !String(rv).startsWith("show")) return;
+        Object.assign(adOpts, { mode: f.mode, dur: +f.dur || 10, every: +f.every || 0 }); LS.set("mdh_ad_opts", adOpts);
+        if (String(rv).startsWith("show")) showAd(+String(rv).slice(4));
+      });
+      body.querySelector("#adFiles").onchange = e => {
+        for (const file of e.target.files) {
+          const url = URL.createObjectURL(file), isVid = file.type.startsWith("video");
+          const el = isVid ? Object.assign(document.createElement("video"), { src: url, muted: true, playsInline: true }) : Object.assign(new Image(), { src: url });
+          ads.push({ id: Math.random().toString(36).slice(2), name: file.name.slice(0, 40), type: isVid ? "video" : "image", el });
+        }
+        $("#dlg").close("cancel"); setTimeout(() => $("#btnAds").click(), 300);
+      };
+      body.querySelectorAll("[data-show]").forEach(b => b.onclick = () => $("#dlg").close("show" + b.dataset.show));
+      body.querySelectorAll("[data-del]").forEach(b => b.onclick = () => { const i = +b.dataset.del; if (adShow?.ad === ads[i]) stopAd(); ads.splice(i, 1); $("#dlg").close("cancel"); setTimeout(() => $("#btnAds").click(), 200); });
+    };
+
+    // ---------- zoom ----------
+    const zoomEl = $("#zoom");
+    function zoomTrack() { const loc = sources.get(mainId === "local" || secondId === "local" ? "local" : ""); return loc?.stream?.getVideoTracks()[0]; }
+    function setupZoom() {
+      let min = 1, max = 1;
+      if (NATIVE && nativeMode === "camera") { try { [min, max] = MDHNative.zoomRange().split(",").map(Number); } catch {} }
+      else { const caps = zoomTrack()?.getCapabilities?.(); if (caps?.zoom) { min = caps.zoom.min; max = caps.zoom.max; } }
+      zoomEl.min = min; zoomEl.max = Math.max(min, Math.min(max, 10)); zoomEl.step = 0.1;
+      zoomEl.closest(".zoomrow").hidden = !(max > min);
+    }
+    zoomEl.oninput = () => {
+      const z = +zoomEl.value;
+      $("#zoomVal").textContent = z.toFixed(1) + "×";
+      if (NATIVE && nativeMode === "camera") MDHNative.setZoom(z);
+      else zoomTrack()?.applyConstraints({ advanced: [{ zoom: z }] }).catch(() => {});
+    };
+    setTimeout(setupZoom, 1500); setInterval(setupZoom, 8000);
+
     // keep drawing even if requestAnimationFrame is throttled
     let lastDraw = 0;
     (function loop() { draw(); lastDraw = performance.now(); requestAnimationFrame(loop); })();
@@ -522,12 +605,15 @@
         <div class="row2"><label class="fld">Layout<select name="orient"><option value="landscape" ${settings.orient !== "portrait" ? "selected" : ""}>Landscape (YouTube/FB)</option><option value="portrait" ${settings.orient === "portrait" ? "selected" : ""}>Portrait (TikTok/IG)</option></select></label>
         <label class="fld">Quality<select name="quality"><option value="720" ${settings.quality !== "480" ? "selected" : ""}>720p</option><option value="480" ${settings.quality === "480" ? "selected" : ""}>480p (weak data)</option></select></label></div>
         <label class="fld"><input type="checkbox" name="overlay" ${settings.overlay ? "checked" : ""} style="width:auto"> Show scoreboard on stream</label>
+        <div class="row2"><label class="fld">Scoreboard side<select name="sbPos"><option value="right" ${settings.sbPos !== "left" ? "selected" : ""}>Right</option><option value="left" ${settings.sbPos === "left" ? "selected" : ""}>Left</option></select></label>
+        <label class="fld">Scoreboard size<select name="sbSize">${["s","m","l"].map(k => `<option value="${k}" ${settings.sbSize === k ? "selected" : ""}>${{s:"Small",m:"Medium",l:"Large"}[k]}</option>`).join("")}</select></label></div>
+        <label class="fld">Logo size<select name="logoSize">${["s","m","l"].map(k => `<option value="${k}" ${settings.logoSize === k ? "selected" : ""}>${{s:"Small",m:"Medium",l:"Large"}[k]}</option>`).join("")}</select></label>
         <p class="note">The Malawi Darts Hub logo is always on the stream.</p>
         <div class="btns"><button value="cancel">Close</button><button value="save" class="gold">Save</button></div>`, (rv, f) => {
         if (rv?.startsWith?.("plat:")) return platformDialog(rv.slice(5));
         if (rv !== "save") return;
         const relayout = f.orient !== settings.orient || f.quality !== settings.quality;
-        Object.assign(settings, { orient: f.orient, quality: f.quality, overlay: !!f.overlay });
+        Object.assign(settings, { orient: f.orient, quality: f.quality, overlay: !!f.overlay, sbPos: f.sbPos, sbSize: f.sbSize, logoSize: f.logoSize });
         LS.set("mdh_studio_settings", settings); lastOverlayKey = "";
         if (relayout) {
           if (isLive) msg("Layout changes apply after you end the live.");
@@ -637,10 +723,13 @@
         <div class="row2"><label class="fld">Layout<select name="orient"><option value="landscape" ${settings.orient === "landscape" ? "selected" : ""}>Landscape (YouTube/FB)</option><option value="portrait" ${settings.orient === "portrait" ? "selected" : ""}>Portrait (TikTok)</option></select></label>
         <label class="fld">Quality<select name="quality"><option value="720" ${settings.quality === "720" ? "selected" : ""}>720p</option><option value="480" ${settings.quality === "480" ? "selected" : ""}>480p (weak data)</option></select></label></div>
         <label class="fld"><input type="checkbox" name="overlay" ${settings.overlay ? "checked" : ""} style="width:auto"> Show scoreboard on stream</label>
+        <div class="row2"><label class="fld">Scoreboard side<select name="sbPos"><option value="right" ${settings.sbPos !== "left" ? "selected" : ""}>Right</option><option value="left" ${settings.sbPos === "left" ? "selected" : ""}>Left</option></select></label>
+        <label class="fld">Scoreboard size<select name="sbSize">${["s","m","l"].map(k => `<option value="${k}" ${settings.sbSize === k ? "selected" : ""}>${{s:"Small",m:"Medium",l:"Large"}[k]}</option>`).join("")}</select></label></div>
+        <label class="fld">Logo size<select name="logoSize">${["s","m","l"].map(k => `<option value="${k}" ${settings.logoSize === k ? "selected" : ""}>${{s:"Small",m:"Medium",l:"Large"}[k]}</option>`).join("")}</select></label>
         <p class="note">The Malawi Darts Hub logo is always on the stream.</p>
         <div class="btns"><button value="cancel">Close</button><button value="save" class="gold">Save</button></div>`, (rv, f) => {
         if (rv !== "save") return;
-        Object.assign(settings, { whip: f.whip.trim(), whipLabel: f.whipLabel.trim(), whipToken: f.whipToken.trim(), orient: f.orient, quality: f.quality, overlay: !!f.overlay });
+        Object.assign(settings, { whip: f.whip.trim(), whipLabel: f.whipLabel.trim(), whipToken: f.whipToken.trim(), orient: f.orient, quality: f.quality, overlay: !!f.overlay, sbPos: f.sbPos, sbSize: f.sbSize, logoSize: f.logoSize });
         LS.set("mdh_studio_settings", settings); msg(platStatus());
         if (settings.whip) ping("connect_output", { via: settings.whipLabel || "Restream" });
         if (!isLive && !recorder) sizeCanvas(); else msg("Layout changes apply after you stop live/recording.");
