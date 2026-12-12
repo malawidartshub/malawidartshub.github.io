@@ -45,6 +45,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     const val APP_URL = "https://malawidartshub.github.io/live/?app=android"
     const val MAX_DEST = 5
     const val REQ_PERMS = 7
+    const val REQ_FILES = 8
   }
 
   private lateinit var web: WebView
@@ -61,6 +62,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
   private var destinations: List<Pair<String, String>> = emptyList() // name, url
   private var pendingWebPermission: PermissionRequest? = null
   private var pendingStudio: Pair<Boolean, Int>? = null
+  private var fileCallback: android.webkit.ValueCallback<Array<Uri>>? = null
 
   private val checkers = Array<ConnectChecker>(MAX_DEST) { i ->
     object : ConnectChecker {
@@ -100,6 +102,19 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     }
     web.addJavascriptInterface(Bridge(), "MDHNative")
     web.webChromeClient = object : WebChromeClient() {
+      // Lets "Add pictures / videos" open the phone's gallery
+      override fun onShowFileChooser(view: WebView, callback: android.webkit.ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
+        fileCallback?.onReceiveValue(null)
+        fileCallback = callback
+        val pick = Intent(Intent.ACTION_GET_CONTENT).apply {
+          addCategory(Intent.CATEGORY_OPENABLE)
+          type = "*/*"
+          putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*"))
+          putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params.mode == FileChooserParams.MODE_OPEN_MULTIPLE)
+        }
+        return try { startActivityForResult(Intent.createChooser(pick, "Choose sponsor pictures or videos"), REQ_FILES); true }
+        catch (e: Exception) { fileCallback = null; callback.onReceiveValue(null); false }
+      }
       override fun onPermissionRequest(request: PermissionRequest) {
         runOnUiThread {
           if (hasPerms()) request.grant(request.resources)
@@ -137,6 +152,19 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
   private fun askPerms() =
     requestPermissions(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO), REQ_PERMS)
+
+  @Deprecated("Activity result API not used in this simple app")
+  override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+    super.onActivityResult(requestCode, resultCode, data)
+    if (requestCode != REQ_FILES) return
+    val cb = fileCallback ?: return
+    fileCallback = null
+    if (resultCode != RESULT_OK || data == null) { cb.onReceiveValue(null); return }
+    val uris = mutableListOf<Uri>()
+    data.clipData?.let { clip -> for (i in 0 until clip.itemCount) uris.add(clip.getItemAt(i).uri) }
+    if (uris.isEmpty()) data.data?.let { uris.add(it) }
+    cb.onReceiveValue(if (uris.isEmpty()) null else uris.toTypedArray())
+  }
 
   override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, results: IntArray) {
     super.onRequestPermissionsResult(code, perms, results)

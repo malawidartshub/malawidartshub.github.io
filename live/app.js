@@ -239,7 +239,7 @@
     async function updateNativeMode() {
       if (!NATIVE) return;
       const m = onAirMain(), second = settings.layout !== "single" && secondId && secondId !== m && !offAir.has(secondId) ? secondId : null;
-      const needFrames = m !== "local" || !!second || adShow?.ad.type === "video";
+      const needFrames = m !== "local" || !!second;
       if (needFrames && nativeMode === "camera") {
         nativeMode = "frames";
         document.body.classList.add("native-frames");
@@ -412,17 +412,28 @@
     function currentAd() {
       if (!adShow) return null;
       const a = adShow.ad, vidDone = a.type === "video" && a.el.ended;
-      if (Date.now() > adShow.until || vidDone) { if (a.type === "video") a.el.pause(); adShow = null; lastAdEnd = Date.now(); updateNativeMode(); msg("Advert finished."); return null; }
+      if (Date.now() > adShow.until || vidDone) { if (a.type === "video") a.el.pause(); adShow = null; lastAdEnd = Date.now(); adBtn(); msg("Advert finished — back to the match."); return null; }
       return { ...a, mode: adShow.mode };
     }
+    const videoAdsOk = () => !(NATIVE && nativeMode === "camera");
+    function adBtn() { $("#btnAds").textContent = adShow ? "⏹ Stop ad" : "📢 Ads"; $("#btnAds").classList.toggle("red", !!adShow); }
     function showAd(i) {
       if (!ads.length) return msg("Add a sponsor picture or video first (📢 Ads).");
-      const a = ads[(i ?? adCursor) % ads.length]; adCursor = ((i ?? adCursor) + 1) % ads.length;
+      let idx = (i ?? adCursor) % ads.length;
+      // with one camera in the Android app only pictures can go on air (videos need the two-camera mode)
+      if (ads[idx].type === "video" && !videoAdsOk()) {
+        if (i != null) return msg("Video adverts need two cameras on air in the Android app — use a picture, or the web version.");
+        const pic = ads.findIndex((a, k) => a.type === "image" && k >= idx) ?? -1;
+        idx = pic >= 0 ? pic : ads.findIndex(a => a.type === "image");
+        if (idx < 0) return;
+      }
+      const a = ads[idx]; adCursor = (idx + 1) % ads.length;
       if (a.type === "video") { a.el.currentTime = 0; a.el.muted = true; a.el.play().catch(() => {}); }
+      if (adShow?.ad.type === "video" && adShow.ad !== a) adShow.ad.el.pause();
       adShow = { ad: a, mode: adOpts.mode, until: Date.now() + Math.max(2, +adOpts.dur || 10) * 1000 };
-      updateNativeMode(); msg(`Showing advert: ${a.name}`);
+      adBtn(); msg(`Advert on air: ${a.name} (${adOpts.mode === "full" ? "full screen" : "banner"}, ${adOpts.dur}s) — scoring carries on.`);
     }
-    function stopAd() { if (adShow?.ad.type === "video") adShow.ad.el.pause(); adShow = null; lastAdEnd = Date.now(); updateNativeMode(); }
+    function stopAd() { if (adShow?.ad.type === "video") adShow.ad.el.pause(); adShow = null; lastAdEnd = Date.now(); adBtn(); msg("Advert stopped — back to the match."); }
     setInterval(() => { if (!adShow && +adOpts.every > 0 && ads.length && Date.now() - lastAdEnd > adOpts.every * 60000) showAd(); }, 1000);
     function drawAd(a, W, H, u) {
       const el = a.el, iw = el.videoWidth || el.naturalWidth, ih = el.videoHeight || el.naturalHeight;
@@ -436,6 +447,7 @@
       ctx.drawImage(el, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
     }
     $("#btnAds").onclick = () => {
+      if (adShow) return stopAd();   // one tap stops the advert on air
       const body = dialog(`<h3>📢 Sponsors & adverts</h3>
         <p class="note">Pick sponsor banners, posters or short videos from the gallery. They show on the stream for the time you set, then the match comes back.</p>
         <label class="fld">Add pictures / videos<input type="file" id="adFiles" accept="image/*,video/*" multiple></label>
